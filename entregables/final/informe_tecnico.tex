@@ -1,0 +1,239 @@
+% Informe técnico breve (4-6 páginas). Compilar con XeLaTeX o tectonic:
+%   tectonic informe_tecnico.tex
+% La versión completa, con todos los análisis, está en informe_tecnico_extendido.md.
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage[spanish,es-noshorthands,es-tabla]{babel}
+\usepackage{graphicx,booktabs,array,caption,xcolor}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{figuras/}}
+\captionsetup{font=small,labelfont=bf}
+\setlength{\parskip}{0.45em}
+\setlength{\parindent}{0pt}
+\renewcommand{\arraystretch}{1.12}
+
+\title{\textbf{Clasificación del estado de madurez de paltas Hass:\\
+ResNet-50 frente a ViT-S/16 con presupuesto equiparado}}
+\author{Cristóbal Martínez \and Benjamín Espinoza \and Felipe Alvarez \and Felipe Torres \and Felipe Rojo\\[0.3em]
+\small Aprendizaje Automático 2 · PUCV · Noviembre de 2026\\
+\small Repositorio: \url{https://github.com/cmartinez1524/clasificacion-de-paltas}}
+\date{}
+
+\begin{document}
+\maketitle
+\vspace{-2.2em}
+
+\section{Problema y motivación local}
+
+Chile es uno de los principales exportadores de palta Hass, y la fruta se vende dentro de una
+ventana de madurez estrecha. Hoy la madurez se clasifica a ojo y al tacto, operario por
+operario, sin un criterio homogéneo: la fruta que llega dura a la góndola se descarta y la que
+se pasa en tránsito se pierde. Un clasificador visual barato, que funcione con la foto de un
+celular, permitiría ordenar el flujo por madurez y no por fecha de cosecha.
+
+La pregunta técnica del proyecto es si una red convolucional (ResNet-50) y un Vision Transformer
+(ViT-S/16) resuelven esta tarea de forma distinta \emph{cuando se comparan en igualdad de
+condiciones}. La tarea es \textbf{ordinal}: el índice va de 1 (verde) a 5 (sobremaduro), y
+confundir un 1 con un 2 es mucho menos grave que confundir un 1 con un 5.
+
+\section{Datos y limitaciones}
+
+Usamos el \emph{Hass Avocado Ripening Photographic Dataset} (Xavier, Rodrigues y Silva, 2024;
+CC BY 4.0): 14.710 fotos de 478 paltas, fotografiadas a diario por ambas caras durante hasta
+26 días en tres condiciones de almacenamiento (10\,°C, 20\,°C y ambiente), con un índice de
+madurez de 5 niveles asignado por evaluación visual experta. Verificamos que la etiqueta
+codificada en el nombre de cada archivo coincide con la planilla en los 14.710 registros.
+
+\textbf{El riesgo que define el diseño.} El dataset es longitudinal: la misma palta aparece
+hasta 26 días seguidos y dos fotos consecutivas son casi idénticas. Separar por imagen pondría
+el día 5 de una fruta en entrenamiento y el día 6 en prueba, y el modelo aprendería a reconocer
+la fruta. Por eso separamos \textbf{las 478 frutas} (70/15/15, estratificado por grupo de
+almacenamiento): 10.208 / 2.240 / 2.262 imágenes, con un \texttt{assert} que falla si una fruta
+aparece en dos particiones.
+
+\textbf{Limitaciones.} Todas las fotos son de laboratorio: fondo blanco, una sola fruta
+centrada y luz controlada. Una foto de celular en una feria queda fuera de esa distribución, y
+es la limitación dominante para usar el modelo en terreno. Además, las frutas vienen de un solo
+lote portugués de 2022 y un solo cultivar, y las etiquetas no reportan acuerdo entre
+evaluadores. El detalle está en la \emph{data card}.
+
+\section{Arquitecturas y decisiones de diseño}
+
+\textbf{Comparación equiparada.} Igualamos parámetros, cómputo y datos de pre-entrenamiento. El
+tercer eje es el que casi nunca se controla: los pesos ViT-S más usados vienen de ImageNet-21k,
+catorce veces más datos que una ResNet estándar. Por eso usamos DeiT-S (ViT-S/16 entrenado solo
+en ImageNet-1k) frente a \texttt{resnet50.a1\_in1k}.
+
+\begin{center}\small
+\begin{tabular}{lrrl}
+\toprule
+ & ResNet-50 & ViT-S/16 (DeiT-S) & Diferencia \\
+\midrule
+Parámetros & 23,5 M & 21,7 M & 8,5\,\% \\
+GFLOPs a 224 px & 8,17 & 8,48 & 3,8\,\% \\
+Pre-entrenamiento & ImageNet-1k & ImageNet-1k & ninguna \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Receta.} Idéntica para ambas: AdamW, coseno con calentamiento, precisión mixta,
+\emph{label smoothing} 0,05, pesos de clase y elección del mejor punto por QWK de validación.
+Solo cambia lo necesario: el ViT usa una tasa de aprendizaje 3 veces menor y \emph{drop path}
+0,1, porque los transformers divergen con tasas que una ResNet tolera. Las aumentaciones
+geométricas son fuertes, pero las de color son \textbf{deliberadamente suaves}: aquí el color es
+la señal, y un \emph{color jitter} agresivo convertiría una clase 2 en una 4 sin cambiar la
+etiqueta.
+
+\textbf{Métricas y protocolo.} Las métricas principales son el QWK (kappa ponderado
+cuadrático, que castiga más los errores lejanos) y la \emph{accuracy}. La \emph{accuracy}
+±1 clase supera el 99\,\% en todos los modelos y no los distingue. Los intervalos y las
+comparaciones usan \emph{bootstrap} pareado \textbf{agrupado por fruta}: las 2.262 fotos de
+prueba vienen de solo 72 paltas, y tratarlas como independientes daría intervalos falsamente
+angostos. Entrenamos tres semillas (42, 1 y 2), todo lo que se elige se decide en validación,
+y comparamos contra una \textbf{referencia sin imagen}: la moda del índice en entrenamiento
+para cada par (temperatura, día de almacenamiento). También probamos cada red recibiendo
+temperatura y día junto a la imagen.
+
+\section{Resultados}
+
+\begin{table}[h]\centering\small
+\caption{Prueba (2.262 fotos de 72 frutas nunca vistas). Media ± desviación entre tres semillas.}
+\begin{tabular}{lcccc}
+\toprule
+Modelo & Accuracy & QWK & Macro-F1 & MAE \\
+\midrule
+Solo temperatura y día (sin foto) & 78,0\,\% & 0,942 & 0,770 & 0,227 \\
+ResNet-50 & 74,8 ± 0,3\,\% & 0,937 ± 0,002 & 0,740 & 0,258 \\
+ViT-S/16 & 73,1 ± 2,6\,\% & 0,933 ± 0,006 & 0,719 & 0,276 \\
+ResNet-50 + temperatura y día & \textbf{79,2 ± 1,3\,\%} & \textbf{0,950 ± 0,003} & \textbf{0,785} & \textbf{0,208} \\
+ViT-S/16 + temperatura y día & 78,5 ± 0,7\,\% & 0,948 ± 0,002 & 0,778 & 0,217 \\
+\midrule
+\emph{Publicado: AlexNet (Xavier et al., 2024)} & 76,9\,\% & --- & --- & --- \\
+\emph{Publicado: ResNet-18 (Xavier et al., 2024)} & 78,4\,\% & --- & --- & --- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{El calendario es una vara alta.} Las paltas se cosecharon juntas y maduran a un ritmo
+parecido dentro de cada grupo, así que saber la temperatura y los días de almacenamiento ya
+acierta el 78\,\%. Ninguna red que mira solo la foto supera esa regla. Agregar temperatura y día
+mejora a ambas redes de forma significativa en QWK en las seis comparaciones (p $\le$ 0,024), y el
+modelo combinado queda sobre la regla en promedio, aunque sin diferencia concluyente.
+
+\textbf{Resultados publicados.} Los autores del dataset reportan 76,9\,\% (AlexNet) y 78,4\,\%
+(ResNet-18), también separando por fruta. La comparación es solo orientativa, porque usan otra
+partición, promedian los tres grupos y no repiten semillas, pero sus cifras están en el mismo
+rango que las nuestras.
+
+\textbf{ResNet frente a ViT.} En \emph{bootstrap} pareado por fruta, la ResNet acierta más la
+clase exacta en dos de tres semillas (+2,4 y +3,7 puntos, p = 0,021 y 0,003); en la tercera
+gana el ViT sin diferencia significativa. El resultado más robusto es la \textbf{variabilidad}:
+la ResNet se mueve entre 74,6 y 75,2\,\%, el ViT entre 71,0 y 76,0\,\%, unas nueve veces más.
+Como exploración aparte, modelos más grandes (ViT-Base de 86 M de parámetros y ResNet-101, cinco
+semillas, en validación) no superan a la ResNet-50 más allá de la variación entre semillas.
+
+\begin{figure}[h]\centering
+\includegraphics[width=0.9\textwidth]{36b-calendario.png}
+\caption{Accuracy en las fotos donde la regla del calendario acierta (1.764) y donde falla
+(498: paltas que maduran más rápido o más lento que su grupo).}
+\end{figure}
+
+\textbf{Qué aporta la foto.} Separamos la prueba según si la regla del calendario acierta o no.
+En las 498 fotos donde falla, la foto sola acierta cerca de la mitad (ResNet 52,9 ± 2,4\,\%, ViT
+53,2 ± 1,4\,\%). Pero la ResNet que recibe también temperatura y día \textbf{baja} a 45,5\,\% en
+esos casos: aprende a confiar en el calendario y deja de mirar la foto justo donde más se
+necesitaba. Por temperatura, la ResNet es pareja (rango de 2,8 puntos), mientras el ViT pierde
+4,5 puntos entre 10\,°C y 20\,°C. A temperatura ambiente la regla cae a 68,6\,\% y es la única
+condición donde la foto sola la supera.
+
+\textbf{Errores.} Las matrices de confusión son bandeadas: de los 574 errores de la ResNet
+(semilla 42), 557 son de un solo nivel y ninguno de tres o más. Se concentran entre los estados
+3, 4 y 5, que tienen un color casi igual y se distinguen sobre todo por la firmeza, algo que una
+foto no registra (figura~\ref{fig:errores}). Las manchas claras por daño en la cáscara también
+se confunden con cambios de color.
+
+\begin{figure}[h]\centering
+\includegraphics[width=0.62\textwidth]{37-ejemplos-errores.png}
+\caption{Errores reales de la ResNet-50 en prueba, elegidos al azar: clase verdadera y predicha.}
+\label{fig:errores}
+\end{figure}
+
+\textbf{Sin pre-entrenamiento} el ViT pierde el doble de QWK que la ResNet (todas las caídas con
+p < 0,0001) y colapsa hacia las clases altas, mientras la ResNet mantiene una matriz bandeada.
+
+\begin{table}[h]\centering\small
+\caption{Ablación sin pre-entrenamiento (semilla 42). Cada red se compara con su propia versión pre-entrenada.}
+\begin{tabular}{lcccc}
+\toprule
+Modelo & Accuracy & Δ accuracy & QWK & Δ QWK \\
+\midrule
+ResNet-50 desde cero & 67,2\,\% & −7,4 pts & 0,915 & −0,020 \\
+ViT-S/16 desde cero & 61,2\,\% & −11,0 pts & 0,889 & −0,042 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Otras pruebas.} Dos arquitecturas híbridas (fusión tardía y ViT-Hybrid R26) parecían
+superar a la ResNet en prueba, pero en validación, que es donde se decide, ninguna la supera, y
+la fusión cuesta el doble de cómputo. Promediar las dos caras de cada palta, elegido en
+validación, sube la ResNet de 74,6\,\% a 76,4\,\% sin reentrenar. Una pérdida asimétrica que
+castiga el doble subestimar la madurez reduce la subestimación de la ResNet de $\approx$12\,\% a 6,5\,\%,
+pero sube la sobreestimación a 21,2\,\%; con una sola semilla, es un resultado preliminar.
+
+\section{Discusión: por qué ResNet y ViT difieren (o no)}
+
+\textbf{En promedio difieren poco; en estabilidad, mucho.} Con presupuesto igualado, la ResNet
+saca 1,7 puntos más en promedio y es mucho más estable entre semillas. La ablación explica por
+qué: sin ImageNet, el ViT pierde el doble. La convolución trae incorporados la localidad y la
+invariancia a la traslación, que funcionan como un sustituto de datos. El ViT no los trae y
+tiene que heredarlos del pre-entrenamiento; con 10.208 fotos de 334 frutas trabaja cerca de su
+límite, y su resultado depende más de la inicialización y del orden de los datos.
+
+\textbf{Hipótesis: es una tarea de textura local.} La madurez se lee en el color, las manchas y
+el arrugamiento de la cáscara, una señal local y repetida en toda la superficie. Las paltas
+tienen todas la misma forma y están centradas sobre el mismo fondo, así que hay poco contexto
+global que aprovechar. Los mapas de interpretabilidad son coherentes con esto (Grad-CAM de la
+ResNet se concentra en zonas puntuales; la atención del ViT se reparte), pero no lo probamos
+directamente; la prueba sería tapar o desordenar bloques de la imagen.
+
+\textbf{El límite de la foto.} En este dataset el calendario explica la mayor parte de la
+madurez. El valor de la imagen está en las paltas que se apartan de su lote y en los casos donde
+no se conoce la historia de la fruta, como un punto de venta. Los estados 3 a 5 se distinguen
+por firmeza, y sin acuerdo entre evaluadores no conocemos el techo humano: parte del error
+residual no es atribuible al modelo.
+
+\textbf{Recomendación.} Si se conoce la temperatura y la fecha de ingreso del lote, usar
+ResNet-50 con temperatura y día (79,2\,\%). Si no se conoce la historia de la fruta, o interesa
+detectar paltas que maduran distinto a su lote, usar ResNet-50 solo con la foto, que es más
+estable que el ViT al mismo costo. En ambos casos conviene clasificar con las dos caras. La demo
+(Gradio, \texttt{app/gradio\_app.py}) permite subir una foto o usar la cámara, elegir entre
+ResNet-50 y ViT-Base, y ver dónde miró cada red.
+
+\section{Trabajo futuro}
+
+\begin{enumerate}\setlength{\itemsep}{0.1em}
+\item \textbf{Fotos fuera del laboratorio}: paltas chilenas fotografiadas con celular y sin
+historia conocida. Es lo que decide si esto sirve en terreno.
+\item \textbf{Combinar calendario y foto sin perder la foto}: ocultar la temperatura y el día al
+azar durante el entrenamiento, o dar más peso a las paltas que se salen del calendario.
+\item \textbf{Pérdida ordinal explícita} (CORAL o umbrales aprendidos) y más semillas para los
+modelos híbridos, los desde cero y los asimétricos.
+\item \textbf{Probar la hipótesis local frente a global} con oclusión y desorden de bloques, y
+medir el ruido de etiquetado con un re-etiquetado por varios evaluadores.
+\end{enumerate}
+
+\section*{Referencias}
+\small\sloppy
+\setlength{\parskip}{0.2em}
+Abnar, S. y Zuidema, W. (2020). Quantifying Attention Flow in Transformers. \emph{ACL}.\\
+Dosovitskiy, A. et al. (2021). An Image is Worth 16x16 Words. \emph{ICLR}.\\
+He, K., Zhang, X., Ren, S. y Sun, J. (2016). Deep Residual Learning for Image Recognition. \emph{CVPR}.\\
+Selvaraju, R. R. et al. (2017). Grad-CAM: Visual Explanations from Deep Networks. \emph{ICCV}.\\
+Touvron, H. et al. (2021). Training data-efficient image transformers \& distillation through attention. \emph{ICML}.\\
+Wightman, R. (2019). PyTorch Image Models (timm). \url{https://github.com/huggingface/pytorch-image-models}\\
+Xavier, P., Rodrigues, P. y Silva, C. L. M. (2024). ``Hass'' Avocado Ripening Photographic Dataset.
+Mendeley Data, V1. \url{https://doi.org/10.17632/3xd9n945v8.1}\\
+Xavier, P., Rodrigues, P. M. y Silva, C. L. M. (2024). Shelf-Life Management and Ripening Assessment
+of `Hass' Avocado Using Deep Learning Approaches. \emph{Foods}, 13(8), 1150.
+
+\end{document}

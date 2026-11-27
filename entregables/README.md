@@ -10,6 +10,19 @@ actualizan solas.
 | `presentacion_*.tex` | Fuente LaTeX (Beamer). Editable, o se sube a Overleaf |
 | `figuras/` | Las imágenes que usa el `.tex`, ya renombradas |
 
+### Carpeta `final/` (lo que se sube al aula virtual)
+
+| Archivo | Entregable |
+|---|---|
+| `data_card.pdf` | Data card de media página (fuente: `data_card.tex`, igual a `data_card.md`) |
+| `informe_tecnico.pdf` | Informe técnico de 5 páginas (fuente: `informe_tecnico.tex`) |
+| `presentacion_final.pdf` | Presentación final de 15 minutos |
+| `informe_tecnico_extendido.md`, `data_card_detallada.md`, `version_extendida/` | Versiones largas, como respaldo |
+
+El informe y la data card se compilan con XeLaTeX (`tectonic informe_tecnico.tex`); usan
+las figuras de `figuras/`. A diferencia de la presentación, sus cifras están escritas a mano y
+vienen de la versión extendida del informe.
+
 Hubo también una versión `.pptx`, descartada para no mantener dos redacciones en paralelo.
 Sigue en el historial de git si alguna vez hace falta.
 
